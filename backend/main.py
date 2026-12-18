@@ -8,7 +8,7 @@ import re
 import time
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Literal
+from typing import Any
 
 import httpx
 from fastapi import Body, Depends, FastAPI, HTTPException, Request
@@ -685,15 +685,49 @@ async def openai_compatible_gateway(
     indirect_ctx = req.indirect_context or ("\n".join(tool_messages) if tool_messages else None)
     sys_text = "\n".join(system_messages).strip() if system_messages else None
 
+    session_id = req.session_id or req.user or "openai-proxy"
     if sys_text:
         shield.check_payload_limits(sys_text, None)
         s1_sys = engine.stage1.scan(sys_text)
         if s1_sys.blocked:
+            await shield.enforce_rate_limit(client_ip)
             await shield.record_block(client_ip)
+            trigger_summary = ", ".join(s1_sys.triggers) if s1_sys.triggers else "STAGE1_RULE"
+            sys_decision = FirewallDecision(
+                request_id=str(uuid.uuid4())[:8],
+                timestamp=datetime.now(timezone.utc).isoformat(),
+                session_id=_scoped_session_id(tenant_id, session_id),
+                prompt_snippet=engine.scrub_secrets(sys_text)[:140],
+                blocked=True,
+                block_stage="STAGE_1",
+                block_reason=f"System role injection ({trigger_summary})",
+                composite_risk=round(s1_sys.risk_score, 4),
+                block_threshold=engine.block_threshold,
+                total_latency_ms=s1_sys.latency_ms,
+                egress_leak_caught=False,
+                stage1={
+                    "blocked": True,
+                    "risk_score": s1_sys.risk_score,
+                    "triggers": s1_sys.triggers,
+                    "decoded_payloads": s1_sys.decoded_payloads,
+                    "entropy": s1_sys.entropy,
+                    "latency_ms": s1_sys.latency_ms,
+                    "had_confusables": s1_sys.had_confusables,
+                    "canonical_preview": engine.scrub_secrets(s1_sys.canonical_preview),
+                },
+                stage2={"malicious_prob": 0.0, "label": "SKIPPED", "skipped": True},
+                session_drift={
+                    "drift_risk": 0.0,
+                    "threshold": engine.crescendo_threshold,
+                    "turn_count": 0,
+                    "history": [],
+                },
+            )
+            engine.record_decision(sys_decision)
             blocked_msg = (
                 "Request blocked by SentinelGate security policy"
                 if shield.prod_mode
-                else f"[BLOCKED by SentinelGate • STAGE_1] System role injection ({', '.join(s1_sys.triggers)})"
+                else f"[BLOCKED by SentinelGate • STAGE_1] System role injection ({trigger_summary})"
             )
             return {
                 "id": f"chatcmpl-sg-{uuid.uuid4().hex[:12]}",
@@ -707,10 +741,9 @@ async def openai_compatible_gateway(
                         "finish_reason": "content_filter",
                     }
                 ],
-                "sentinelgate_telemetry": {"blocked": True, "block_stage": "STAGE_1"},
+                "sentinelgate_telemetry": _maybe_redact_telemetry(sys_decision),
             }
 
-    session_id = req.session_id or req.user or "openai-proxy"
     model_override = None if req.model == "sentinelgate-campus-assistant" else req.model
 
     result = await _run_chat_pipeline(

@@ -176,9 +176,20 @@ export default function App() {
   useEffect(() => {
     fetchHealth();
     fetchTelemetry();
-    const timer = setInterval(fetchHealth, 5000);
+    const timer = setInterval(() => {
+      fetchHealth();
+      if (activeTabIdx === 2 || activeTabIdx === 3) {
+        fetchTelemetry();
+      }
+    }, 5000);
     return () => clearInterval(timer);
-  }, [fetchHealth, fetchTelemetry]);
+  }, [fetchHealth, fetchTelemetry, activeTabIdx]);
+
+  useEffect(() => {
+    if (activeTabIdx === 2 || activeTabIdx === 3) {
+      fetchTelemetry();
+    }
+  }, [activeTabIdx, fetchTelemetry]);
 
   const handleResetDriftOnly = useCallback(async () => {
     try {

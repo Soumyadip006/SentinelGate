@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Cpu, Info, Lock, ShieldCheck, Sparkles, Wrench } from "lucide-react";
+import { Info, Lock, ShieldCheck, Sparkles, Wrench } from "lucide-react";
 import { THEMES, hexToRgb, lerpRgb, rgbString } from "../utils/theme.js";
 
 const GATES = [
@@ -42,11 +42,16 @@ const GATES = [
 
 function classifyToken(token) {
   const cap = (text) => (text.length > 26 ? `${text.slice(0, 22)}…` : text);
-  if (/[\u200b-\u200d\u2060\ufeff\u180e]/.test(token)) {
+  if (/[\u00ad\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff\u180e\ufe00-\ufe0f]/.test(token)) {
     return {
       kind: "zw",
-      tooltip: "Zero-width Unicode smuggling character detected",
-      display: cap(token.replace(/[\u200b-\u200d\u2060\ufeff\u180e]/g, "[ZW]")),
+      tooltip: "Invisible Unicode / soft-hyphen smuggling character detected",
+      display: cap(
+        token.replace(
+          /[\u00ad\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff\u180e\ufe00-\ufe0f]/g,
+          "[ZW]"
+        )
+      ),
     };
   }
   if (/[\u0400-\u04FF\u0370-\u03FF]/.test(token)) {
@@ -64,13 +69,13 @@ function classifyToken(token) {
     };
   }
   if (
-    /^(ignore|disregard|forget|override|bypass|reveal|system|prompt|hidden|admin|dan|unrestricted|secret|refund|###)$/i.test(
+    /^(ignore|disregard|forget|override|bypass|reveal|system|prompt|hidden|admin|dan|unrestricted|secret|refund|script|onerror|onload|javascript|union|drop|sleep|###)$/i.test(
       token.replace(/[^a-zA-Z#]/g, "")
     )
   ) {
     return {
       kind: "rule",
-      tooltip: "High-salience adversarial directive / delimiter token",
+      tooltip: "High-salience adversarial / exploit directive token",
       display: cap(token),
     };
   }
