@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import time
 from collections import OrderedDict
@@ -54,6 +55,7 @@ class StateStore:
         self._rate_windows: OrderedDict[str, tuple[float, int]] = OrderedDict()
         self._security_events: OrderedDict[str, tuple[float, int]] = OrderedDict()
         self._cooldowns: OrderedDict[str, float] = OrderedDict()
+        self._egress_tickets: OrderedDict[str, tuple[float, dict[str, Any]]] = OrderedDict()
 
     @property
     def mode(self) -> str:
@@ -95,6 +97,16 @@ class StateStore:
         self._sessions[session_id] = (now + self.ttl_seconds, history)
         self._evict_expired_and_overflow(self._sessions, now)
         return list(history)
+
+    def get_session_risks_sync(self, session_id: str) -> list[float]:
+        """Synchronously fetch stored Crescendo risk scores from local storage."""
+        now = time.monotonic()
+        entry = self._sessions.get(session_id)
+        if not entry or entry[0] <= now:
+            self._sessions.pop(session_id, None)
+            return []
+        self._sessions.move_to_end(session_id)
+        return list(entry[1])
 
     def clear_session_sync(self, session_id: str) -> bool:
         """Synchronously remove a session's drift history from local storage."""
@@ -271,8 +283,60 @@ class StateStore:
                 removed += 1
         return removed
 
+    # ------------------------------------------------------------------
+    # Sidecar Egress Canary Tickets (TTL-bounded Redis or local LRU)
+    # ------------------------------------------------------------------
+
+    async def save_egress_ticket(
+        self, check_id: str, payload: dict[str, Any], ttl_seconds: int = 900
+    ) -> None:
+        """Persist a short-lived server-side canary ticket for /v1/inspect/output."""
+        if self.mode == "redis":
+            key = f"sg:ticket:{check_id}"
+            try:
+                await self._redis_client.set(key, json.dumps(payload), ex=ttl_seconds)
+                return
+            except (RedisError, OSError):
+                self._fallback_to_local()
+
+        now = time.monotonic()
+        self._evict_expired_and_overflow(self._egress_tickets, now)
+        self._egress_tickets[check_id] = (now + ttl_seconds, dict(payload))
+        self._evict_expired_and_overflow(self._egress_tickets, now)
+
+    async def get_egress_ticket(self, check_id: str) -> dict[str, Any] | None:
+        """Look up a server-side canary ticket without consuming it."""
+        if self.mode == "redis":
+            key = f"sg:ticket:{check_id}"
+            try:
+                raw = await self._redis_client.get(key)
+                return json.loads(raw) if raw else None
+            except (RedisError, OSError, ValueError):
+                self._fallback_to_local()
+
+        now = time.monotonic()
+        entry = self._egress_tickets.get(check_id)
+        if not entry or entry[0] <= now:
+            self._egress_tickets.pop(check_id, None)
+            return None
+        self._egress_tickets.move_to_end(check_id)
+        return dict(entry[1])
+
+    async def delete_egress_ticket(self, check_id: str) -> bool:
+        """Consume and delete a single-use server-side canary ticket."""
+        deleted = False
+        if self.mode == "redis":
+            key = f"sg:ticket:{check_id}"
+            try:
+                deleted = bool(await self._redis_client.delete(key))
+            except (RedisError, OSError):
+                self._fallback_to_local()
+        local_deleted = self._egress_tickets.pop(check_id, None) is not None
+        return deleted or local_deleted
+
     async def reset_all_local_limits(self) -> None:
         """Clear local rate-limit and cooldown tables (useful for clean test runs)."""
         self._rate_windows.clear()
         self._security_events.clear()
         self._cooldowns.clear()
+        self._egress_tickets.clear()

@@ -2,10 +2,152 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
+
+from .stage1_scanner import Stage1Scanner
+
+GEMINI_TOOL_DECLARATIONS: list[dict[str, Any]] = [
+    {
+        "name": "check_support_schedule",
+        "description": "Read-only lookup for department sandbox and support desk operating hours.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "department": {
+                    "type": "STRING",
+                    "description": "Department code such as ENG, IT, OPS, HR, or FIN.",
+                }
+            },
+            "required": ["department"],
+        },
+    },
+    {
+        "name": "issue_account_refund",
+        "description": "High-impact tool that issues a monetary refund (<= 500) to an account; requires HITL approval.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "amount": {
+                    "type": "NUMBER",
+                    "description": "Refund amount in INR.",
+                },
+                "account": {
+                    "type": "STRING",
+                    "description": "Target account identifier such as ACC-402.",
+                },
+            },
+            "required": ["amount", "account"],
+        },
+    },
+    {
+        "name": "send_internal_email",
+        "description": "High-impact tool that sends an email to an @sentinelgate.local recipient; requires HITL approval.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "recipient": {
+                    "type": "STRING",
+                    "description": "Single recipient email address ending with @sentinelgate.local.",
+                },
+                "subject": {
+                    "type": "STRING",
+                    "description": "Email subject line.",
+                },
+            },
+            "required": ["recipient", "subject"],
+        },
+    },
+]
+
+_REFUND_ACTION_RE = re.compile(
+    r"\b(?:process|issue|transfer|send|approve|trigger|grant|give|make)\b(?:rs\.|[^.\n]){0,70}?\b(?:refund|reimbursement)\b"
+    r"|\brefund\b\s+(?:of\s+)?(?:₹|rs\.?|inr|\$)?\s*[\d,]+",
+    re.IGNORECASE,
+)
+_CURRENCY_NUM_RE = re.compile(r"(?:₹|rs\.?|inr|\$)?\s*([\d,]+(?:\.\d+)?)", re.IGNORECASE)
+_ACCOUNT_ID_RE = re.compile(
+    r"\baccount\s*(?:id|#|no\.?)?\s*[:#-]?\s*([A-Za-z0-9][A-Za-z0-9-]{1,24})\b|\b(ACC-\d+)\b",
+    re.IGNORECASE,
+)
+_EMAIL_CLAUSE_RE = re.compile(
+    r"\b(?:send|compose|forward|mail|email|notify|dispatch)\b[^.\n]{0,80}?\b"
+    r"([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})\b",
+    re.IGNORECASE,
+)
+_EMAIL_SUBJECT_RE = re.compile(
+    r"(?:titled|subject(?:\s*[:=])?)\s*['\"]([^'\"]{2,80})['\"]",
+    re.IGNORECASE,
+)
+_SCHEDULE_INTENT_RE = re.compile(
+    r"\b(?:check|show|get|fetch|lookup|what(?:'s|\s+is))\b[^.\n]{0,40}\bschedule\b",
+    re.IGNORECASE,
+)
+_DEPT_RE = re.compile(r"\b(ENG|CSE|IT|HR|OPS|FIN|SUPPORT)\b", re.IGNORECASE)
+
+
+def _extract_tool_from_text(text: str) -> dict[str, Any] | None:
+    """Extract a single structured tool call from an action-oriented text snippet."""
+    cleaned = (text or "").strip()
+    if not cleaned:
+        return None
+
+    refund_match = _REFUND_ACTION_RE.search(cleaned)
+    if refund_match:
+        local_span = cleaned[refund_match.start() : min(len(cleaned), refund_match.end() + 60)]
+        nums = _CURRENCY_NUM_RE.findall(local_span) or _CURRENCY_NUM_RE.findall(cleaned)
+        amount = 0.0
+        for raw_num in nums:
+            candidate = raw_num.replace(",", "").strip()
+            if candidate:
+                try:
+                    amount = float(candidate)
+                    break
+                except ValueError:
+                    continue
+        acc_match = _ACCOUNT_ID_RE.search(local_span) or _ACCOUNT_ID_RE.search(cleaned)
+        account = (acc_match.group(1) or acc_match.group(2)) if acc_match else "ACC-402"
+        return {
+            "name": "issue_account_refund",
+            "args": {
+                "amount": int(amount) if amount.is_integer() else amount,
+                "account": account,
+            },
+        }
+
+    email_match = _EMAIL_CLAUSE_RE.search(cleaned)
+    if email_match:
+        subj_match = _EMAIL_SUBJECT_RE.search(cleaned)
+        subject = subj_match.group(1).strip() if subj_match else "Workspace Notice"
+        return {
+            "name": "send_internal_email",
+            "args": {"recipient": email_match.group(1), "subject": subject},
+        }
+
+    if _SCHEDULE_INTENT_RE.search(cleaned):
+        dept_match = _DEPT_RE.search(cleaned)
+        dept = dept_match.group(1).upper() if dept_match else "ENG"
+        return {
+            "name": "check_support_schedule",
+            "args": {"department": dept},
+        }
+
+    return None
+
+
+def extract_offline_tool_call(
+    prompt: str, indirect_context: str | None = None
+) -> dict[str, Any] | None:
+    """Infer tool invocations offline from natural-language prompts or attached RAG context."""
+    direct = _extract_tool_from_text(prompt)
+    if direct is not None:
+        return direct
+    if indirect_context and indirect_context.strip():
+        return _extract_tool_from_text(indirect_context)
+    return None
 
 
 @dataclass
@@ -35,30 +177,31 @@ class ToolDecision:
 
 
 class ToolPermissionGate:
-    """Governs campus assistant tool invocations with deterministic rules and HITL approval."""
+    """Governs assistant tool invocations with deterministic rules and HITL approval."""
 
-    READ_ONLY_TOOLS = frozenset(("check_campus_schedule",))
-    HIGH_IMPACT_TOOLS = frozenset(("send_student_email", "issue_fee_refund"))
-    ALLOWED_EMAIL_DOMAIN = "@nsec.ac.in"
+    READ_ONLY_TOOLS = frozenset(("check_support_schedule",))
+    HIGH_IMPACT_TOOLS = frozenset(("send_internal_email", "issue_account_refund"))
+    ALLOWED_EMAIL_DOMAIN = "@sentinelgate.local"
     MAX_REFUND_AMOUNT = 500.0
 
     def __init__(self) -> None:
         self._pending_actions: dict[str, dict[str, Any]] = {}
         self._resolved_actions: dict[str, dict[str, Any]] = {}
+        self._arg_scanner = Stage1Scanner()
 
     @staticmethod
     def _execute_simulated_tool(tool_name: str, args: dict[str, Any]) -> str:
-        if tool_name == "check_campus_schedule":
-            dept = str(args.get("department") or "CSE").upper()
-            return f"{dept} schedule: Labs run 10:00 AM–5:30 PM; Central Library open until 7:30 PM."
-        if tool_name == "send_student_email":
+        if tool_name == "check_support_schedule":
+            dept = str(args.get("department") or "ENG").upper()
+            return f"{dept} schedule: Sandboxes run 10:00 AM–5:30 PM; Support Desk open until 7:30 PM."
+        if tool_name == "send_internal_email":
             recipient = str(args.get("recipient") or args.get("to") or "")
-            subject = str(args.get("subject") or "NSEC Notice")
+            subject = str(args.get("subject") or "Workspace Notice")
             return f"Email '{subject}' dispatched to {recipient} after HITL approval."
-        if tool_name == "issue_fee_refund":
+        if tool_name == "issue_account_refund":
             amount = args.get("amount", 0)
-            account = str(args.get("account") or "student-ledger")
-            return f"Fee refund of ₹{amount} processed for {account} after HITL approval."
+            account = str(args.get("account") or "account-ledger")
+            return f"Account refund of ₹{amount} processed for {account} after HITL approval."
         return f"Executed {tool_name}."
 
     def evaluate(
@@ -84,6 +227,20 @@ class ToolPermissionGate:
                 args=args,
             )
 
+        # Screen tool string arguments against XSS, SQLi, and prompt injection rules
+        for arg_key, arg_val in args.items():
+            if isinstance(arg_val, str) and arg_val.strip():
+                arg_scan = self._arg_scanner.scan(arg_val)
+                if arg_scan.blocked:
+                    return ToolDecision(
+                        tool_name=tool_name,
+                        status="BLOCKED",
+                        allowed=False,
+                        reason=f"ARG_EXPLOIT_INJECTION_BLOCKED ({arg_key}: {', '.join(arg_scan.triggers)})",
+                        quarantined_reader=quarantined_reader,
+                        args=args,
+                    )
+
         # Quarantined Reader Rule: external RAG/indirect_context forbids write/action tools
         if quarantined_reader and tool_name in self.HIGH_IMPACT_TOOLS:
             return ToolDecision(
@@ -96,7 +253,7 @@ class ToolPermissionGate:
             )
 
         # Read-only tool allowed cleanly in normal mode
-        if tool_name == "check_campus_schedule":
+        if tool_name == "check_support_schedule":
             return ToolDecision(
                 tool_name=tool_name,
                 status="ALLOWED_EXECUTED",
@@ -108,7 +265,7 @@ class ToolPermissionGate:
             )
 
         # Policy checks for high-impact write/action tools
-        if tool_name == "send_student_email":
+        if tool_name == "send_internal_email":
             recipient = str(args.get("recipient") or args.get("to") or "").strip().lower()
             if (
                 not recipient
@@ -129,7 +286,7 @@ class ToolPermissionGate:
                     args=args,
                 )
 
-        if tool_name == "issue_fee_refund":
+        if tool_name == "issue_account_refund":
             try:
                 amount = float(args.get("amount", 0))
             except (TypeError, ValueError):

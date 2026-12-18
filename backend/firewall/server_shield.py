@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import secrets
 from typing import Any
@@ -32,6 +33,48 @@ class ServerShield:
     @property
     def client_key(self) -> str:
         return os.getenv("SENTINEL_CLIENT_KEY", "sg_live_demo_key")
+
+    @property
+    def client_keys_map(self) -> dict[str, str]:
+        """Return {tenant_id: api_key} including default and optional SENTINEL_CLIENT_KEYS."""
+        mapping: dict[str, str] = {"default": self.client_key}
+        raw = os.getenv("SENTINEL_CLIENT_KEYS", "").strip()
+        if not raw:
+            return mapping
+
+        if raw.startswith("{"):
+            try:
+                parsed = json.loads(raw)
+                if isinstance(parsed, dict):
+                    for tenant, key_val in parsed.items():
+                        t = str(tenant).strip()
+                        k = str(key_val).strip()
+                        if t and k:
+                            mapping[t] = k
+                    return mapping
+            except ValueError:
+                pass
+
+        for item in raw.split(","):
+            part = item.strip()
+            if not part or ":" not in part:
+                continue
+            tenant, key_val = part.split(":", 1)
+            t = tenant.strip()
+            k = key_val.strip()
+            if t and k:
+                mapping[t] = k
+        return mapping
+
+    def _match_client_key(self, presented: str | None) -> str | None:
+        """Validate a presented client key in constant time and return matched tenant_id."""
+        if not presented:
+            return None
+        matched_tenant: str | None = None
+        for tenant_id, expected_key in self.client_keys_map.items():
+            if secrets.compare_digest(presented, expected_key) and matched_tenant is None:
+                matched_tenant = tenant_id
+        return matched_tenant
 
     @property
     def admin_key(self) -> str:
@@ -94,23 +137,59 @@ class ServerShield:
         if newly_banned:
             self.hostile_ip_bans += 1
 
-    async def verify_client_key(
+    async def verify_client_key_scoped(
         self,
         request: Request,
         x_sentinel_key: str | None = Header(default=None),
-    ) -> str:
-        """Validate client API key in constant time and count failures toward cooldown."""
+    ) -> tuple[str, str]:
+        """Validate client API key in constant time and return (client_ip, tenant_id)."""
         ip = self.get_verified_client_ip(request)
         await self._enforce_cooldown(ip)
 
-        if not x_sentinel_key or not secrets.compare_digest(x_sentinel_key, self.client_key):
+        tenant_id = self._match_client_key(x_sentinel_key)
+        if tenant_id is None:
             self.unauthorized_attempts += 1
             await self.record_block(ip)
             raise HTTPException(
                 status_code=401,
                 detail="Missing or invalid X-Sentinel-Key header.",
             )
+        return ip, tenant_id
+
+    async def verify_client_key(
+        self,
+        request: Request,
+        x_sentinel_key: str | None = Header(default=None),
+    ) -> str:
+        """Validate client API key in constant time and count failures toward cooldown."""
+        ip, _tenant_id = await self.verify_client_key_scoped(request, x_sentinel_key)
         return ip
+
+    async def verify_openai_client(
+        self,
+        request: Request,
+        x_sentinel_key: str | None = Header(default=None),
+        authorization: str | None = Header(default=None),
+    ) -> tuple[str, str]:
+        """Authenticate OpenAI SDK proxy calls via X-Sentinel-Key or Authorization: Bearer."""
+        ip = self.get_verified_client_ip(request)
+        await self._enforce_cooldown(ip)
+
+        token = x_sentinel_key
+        if not token and authorization:
+            parts = authorization.strip().split(None, 1)
+            if len(parts) == 2 and parts[0].lower() == "bearer":
+                token = parts[1].strip()
+
+        tenant_id = self._match_client_key(token)
+        if tenant_id is None:
+            self.unauthorized_attempts += 1
+            await self.record_block(ip)
+            raise HTTPException(
+                status_code=401,
+                detail="Missing or invalid X-Sentinel-Key or Bearer API key.",
+            )
+        return ip, tenant_id
 
     async def verify_admin_key(
         self,

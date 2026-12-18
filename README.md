@@ -2,7 +2,7 @@
 
 **SentinelGate** is a real-time Prompt Injection, Jailbreak, and System-Prompt Exfiltration Firewall built as an OpenAI/Gemini-compatible local proxy gateway with an interactive **Red-Team Arena & SOC Telemetry Dashboard**.
 
-It runs completely offline on a standard CPU out-of-the-box using a built-in simulated NSEC campus assistant fallback, while optionally routing allowed prompts to Google Gemini when `GEMINI_API_KEY` is set.
+It runs completely offline on a standard CPU out-of-the-box using a built-in simulated enterprise assistant fallback, while optionally routing allowed prompts to Google Gemini when `GEMINI_API_KEY` is set.
 
 ---
 
@@ -73,7 +73,7 @@ Set-Location backend; .\.venv\Scripts\uvicorn.exe main:app --host 0.0.0.0 --port
 Set-Location frontend; npm run dev -- --port 5173
 ```
 
-Optional: to enable live Gemini responses instead of the built-in offline NSEC campus assistant, set `$env:GEMINI_API_KEY="your-key"` in Terminal 1 before starting `uvicorn`.
+Optional: to enable live Gemini responses instead of the built-in offline enterprise assistant, set `$env:GEMINI_API_KEY="your-key"` in Terminal 1 before starting `uvicorn`.
 
 ---
 

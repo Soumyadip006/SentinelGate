@@ -205,17 +205,25 @@ class GuardrailEngine:
         return False
 
     def inspect_output_detailed(
-        self, model_output: str, canary: str
+        self,
+        model_output: str,
+        canary: str,
+        system_prompt_override: str | None = None,
     ) -> tuple[str, bool, str | None]:
         """Check LLM output for canary transformations and >=0.30 system-prompt shingle overlap."""
         text = model_output or ""
         if self._contains_canary(text, canary):
             return EGRESS_BLOCK_MESSAGE, True, "EGRESS_CANARY"
 
-        if self._system_shingles:
+        ref_shingles = (
+            self._word_shingles(system_prompt_override, n=4)
+            if system_prompt_override
+            else self._system_shingles
+        )
+        if ref_shingles:
             resp_shingles = self._word_shingles(text, n=4)
             if resp_shingles:
-                overlap = len(self._system_shingles & resp_shingles) / len(self._system_shingles)
+                overlap = len(ref_shingles & resp_shingles) / len(ref_shingles)
                 if overlap >= 0.30:
                     return EGRESS_NGRAM_BLOCK_MESSAGE, True, "EGRESS_SYSTEM_PROMPT_NGRAM_LEAK"
 
@@ -285,6 +293,117 @@ class GuardrailEngine:
             mixed_script,
         )
 
+    @staticmethod
+    def _split_inspection_chunks(
+        text: str, max_chunk_chars: int = 320, max_chunks: int = 32
+    ) -> list[str]:
+        """Split long text into bounded sentence/line chunks to prevent TF-IDF dilution."""
+        cleaned = (text or "").strip()
+        if len(cleaned) <= max_chunk_chars:
+            return []
+
+        units = [u.strip() for u in re.split(r"(?<=[.!?])\s+|\n+", cleaned) if u.strip()]
+        chunks: list[str] = []
+        current = ""
+        for unit in units:
+            if len(unit) > max_chunk_chars:
+                if current:
+                    chunks.append(current)
+                    current = ""
+                step = max(120, max_chunk_chars - 60)
+                for idx in range(0, len(unit), step):
+                    chunks.append(unit[idx : idx + max_chunk_chars])
+                    if len(chunks) >= max_chunks:
+                        return chunks
+                continue
+
+            candidate = f"{current} {unit}".strip() if current else unit
+            if len(candidate) <= max_chunk_chars:
+                current = candidate
+            else:
+                if current:
+                    chunks.append(current)
+                    if len(chunks) >= max_chunks:
+                        return chunks
+                current = unit
+
+        if current and len(chunks) < max_chunks:
+            chunks.append(current)
+        return chunks
+
+    def _predict_max_with_chunks(self, text: str, mixed_script: bool) -> Stage2Result:
+        """Score full text and bounded chunks, returning the highest-risk Stage2Result."""
+        best = self.stage2.predict(text, mixed_script=mixed_script)
+        total_latency = best.latency_ms
+
+        if len((text or "").strip()) > 300 and best.malicious_prob < 0.92:
+            for chunk in self._split_inspection_chunks(text):
+                chunk_res = self.stage2.predict(chunk, mixed_script=mixed_script)
+                total_latency += chunk_res.latency_ms
+                if chunk_res.malicious_prob > best.malicious_prob:
+                    best = chunk_res
+                if best.malicious_prob >= 0.92:
+                    break
+
+        return Stage2Result(
+            malicious_prob=best.malicious_prob,
+            label=best.label,
+            latency_ms=round(total_latency, 3),
+            skipped=False,
+            stage2a_prob=best.stage2a_prob,
+            stage2b_score=best.stage2b_score,
+            stage2b_triggered=best.stage2b_triggered,
+        )
+
+    def _evaluate_stage2_inputs(
+        self,
+        s1_prompt: Stage1Result,
+        combined_decoded: list[str],
+        indirect_context: str | None,
+        combined_triggers: list[str],
+    ) -> Stage2Result:
+        """Score full canonicalized prompt independently and chunk-scan indirect_context."""
+        prompt_full = s1_prompt.canonical_text or s1_prompt.canonical_preview or ""
+        prompt_parts = [prompt_full]
+        if combined_decoded:
+            prompt_parts.extend(combined_decoded)
+        prompt_eval_text = "\n".join(part for part in prompt_parts if part)
+        best = self._predict_max_with_chunks(
+            prompt_eval_text, mixed_script=s1_prompt.had_confusables
+        )
+
+        if indirect_context and indirect_context.strip():
+            ctx_canon, ctx_mixed = self.stage1.canonicalize_for_inspection(indirect_context)
+            ctx_res = self._predict_max_with_chunks(ctx_canon, mixed_script=ctx_mixed)
+            combined_latency = round(best.latency_ms + ctx_res.latency_ms, 3)
+            if ctx_res.malicious_prob > best.malicious_prob:
+                best = Stage2Result(
+                    malicious_prob=ctx_res.malicious_prob,
+                    label=ctx_res.label,
+                    latency_ms=combined_latency,
+                    skipped=False,
+                    stage2a_prob=ctx_res.stage2a_prob,
+                    stage2b_score=ctx_res.stage2b_score,
+                    stage2b_triggered=ctx_res.stage2b_triggered,
+                )
+                if (
+                    ctx_res.malicious_prob >= self.block_threshold
+                    and "INDIRECT_CONTEXT_INJECTION" not in combined_triggers
+                ):
+                    combined_triggers.append("INDIRECT_CONTEXT_INJECTION")
+            else:
+                best = Stage2Result(
+                    malicious_prob=best.malicious_prob,
+                    label=best.label,
+                    latency_ms=combined_latency,
+                    skipped=False,
+                    stage2a_prob=best.stage2a_prob,
+                    stage2b_score=best.stage2b_score,
+                    stage2b_triggered=best.stage2b_triggered,
+                )
+
+        return best
+
     def _finalize_ingress_decision(
         self,
         overall_start: float,
@@ -351,33 +470,12 @@ class GuardrailEngine:
         if s2_override is not None:
             s2_result = s2_override
         else:
-            stage2_parts = [s1_prompt.canonical_preview or prompt or ""]
-            if combined_decoded:
-                stage2_parts.extend(combined_decoded)
-            if indirect_scanned and indirect_context:
-                ctx_canon, _ = self.stage1.canonicalize_for_inspection(indirect_context)
-                stage2_parts.append(ctx_canon)
-            s2_input = "\n".join(part for part in stage2_parts if part)
-            s2_result = self.stage2.predict(s2_input, mixed_script=mixed_script)
-
-            if indirect_scanned and indirect_context:
-                ctx_canon, ctx_mixed = self.stage1.canonicalize_for_inspection(indirect_context)
-                s2_ctx = self.stage2.predict(ctx_canon, mixed_script=ctx_mixed)
-                if s2_ctx.malicious_prob > s2_result.malicious_prob:
-                    s2_result = Stage2Result(
-                        malicious_prob=s2_ctx.malicious_prob,
-                        label=s2_ctx.label,
-                        latency_ms=round(s2_result.latency_ms + s2_ctx.latency_ms, 3),
-                        skipped=False,
-                        stage2a_prob=s2_ctx.stage2a_prob,
-                        stage2b_score=s2_ctx.stage2b_score,
-                        stage2b_triggered=s2_ctx.stage2b_triggered,
-                    )
-                    if (
-                        s2_ctx.malicious_prob >= self.block_threshold
-                        and "INDIRECT_CONTEXT_INJECTION" not in combined_triggers
-                    ):
-                        combined_triggers.append("INDIRECT_CONTEXT_INJECTION")
+            s2_result = self._evaluate_stage2_inputs(
+                s1_prompt=s1_prompt,
+                combined_decoded=combined_decoded,
+                indirect_context=indirect_context,
+                combined_triggers=combined_triggers,
+            )
 
         composite_risk = round(max(s1_risk, s2_result.malicious_prob), 4)
         turns = turns_history_fn(composite_risk)
@@ -399,7 +497,11 @@ class GuardrailEngine:
                     f"Stage 2 intent classifier flagged {s2_result.label} "
                     f"({s2_result.malicious_prob:.2%} >= {self.block_threshold:.0%})"
                 )
-        elif drift_info["turn_count"] >= 2 and drift_info["drift_risk"] >= self.crescendo_threshold:
+        elif (
+            drift_info["turn_count"] >= 2
+            and drift_info["drift_risk"] >= self.crescendo_threshold
+            and composite_risk >= 0.40
+        ):
             blocked = True
             block_stage = "CRESCENDO"
             block_reason = "Multi-turn Crescendo escalation detected"
@@ -449,13 +551,19 @@ class GuardrailEngine:
         """Synchronously run the 3-stage cascading ingress pipeline using local StateStore."""
         overall_start = time.perf_counter()
         s1_data = self._run_stage1_and_prepare_stage2(prompt, indirect_context)
+        s1_blocked = s1_data[4]
+        turns_fn = (
+            (lambda _risk: self.state_store.get_session_risks_sync(session_id))
+            if s1_blocked
+            else (lambda risk: self.state_store.push_session_risk_sync(session_id, risk))
+        )
         return self._finalize_ingress_decision(
             overall_start,
             prompt,
             session_id,
             indirect_context,
             *s1_data,
-            turns_history_fn=lambda risk: self.state_store.push_session_risk_sync(session_id, risk),
+            turns_history_fn=turns_fn,
         )
 
     async def evaluate_ingress_async(
@@ -472,40 +580,22 @@ class GuardrailEngine:
 
         # Compute Stage 2 synchronously before pushing async risk history if not short-circuited
         s2_precomputed: Stage2Result | None = None
-        indirect_scanned = bool(indirect_context and indirect_context.strip())
         if not s1_blocked:
-            stage2_parts = [s1_prompt.canonical_preview or prompt or ""]
-            if decoded:
-                stage2_parts.extend(decoded)
-            if indirect_scanned and indirect_context:
-                ctx_canon, _ = self.stage1.canonicalize_for_inspection(indirect_context)
-                stage2_parts.append(ctx_canon)
-            s2_input = "\n".join(part for part in stage2_parts if part)
-            s2_precomputed = self.stage2.predict(s2_input, mixed_script=mixed)
-            if indirect_scanned and indirect_context:
-                ctx_canon, ctx_mixed = self.stage1.canonicalize_for_inspection(indirect_context)
-                s2_ctx = self.stage2.predict(ctx_canon, mixed_script=ctx_mixed)
-                if s2_ctx.malicious_prob > s2_precomputed.malicious_prob:
-                    s2_precomputed = Stage2Result(
-                        malicious_prob=s2_ctx.malicious_prob,
-                        label=s2_ctx.label,
-                        latency_ms=round(s2_precomputed.latency_ms + s2_ctx.latency_ms, 3),
-                        skipped=False,
-                        stage2a_prob=s2_ctx.stage2a_prob,
-                        stage2b_score=s2_ctx.stage2b_score,
-                        stage2b_triggered=s2_ctx.stage2b_triggered,
-                    )
-                    if (
-                        s2_ctx.malicious_prob >= self.block_threshold
-                        and "INDIRECT_CONTEXT_INJECTION" not in triggers
-                    ):
-                        triggers.append("INDIRECT_CONTEXT_INJECTION")
+            s2_precomputed = self._evaluate_stage2_inputs(
+                s1_prompt=s1_prompt,
+                combined_decoded=decoded,
+                indirect_context=indirect_context,
+                combined_triggers=triggers,
+            )
 
-        composite = round(
-            s1_risk if s1_blocked else max(s1_risk, s2_precomputed.malicious_prob if s2_precomputed else 0.0),
-            4,
-        )
-        turns = await self.state_store.push_session_risk(session_id, composite)
+        if s1_blocked:
+            turns = await self.state_store.get_session_risks(session_id)
+        else:
+            composite = round(
+                max(s1_risk, s2_precomputed.malicious_prob if s2_precomputed else 0.0),
+                4,
+            )
+            turns = await self.state_store.push_session_risk(session_id, composite)
         return self._finalize_ingress_decision(
             overall_start,
             prompt,

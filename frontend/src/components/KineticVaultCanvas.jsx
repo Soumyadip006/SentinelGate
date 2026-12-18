@@ -29,7 +29,7 @@ const GATES = [
     short: "G4 · POLICY",
     name: "Tool Gate & XML Nonce Isolation",
     ruleSummary:
-      "Deterministic policies (refund <= ₹500, @nsec.ac.in email), Quarantined Reader blocking on RAG context, HITL approval queue, and per-request <system_nonce> isolation.",
+      "Deterministic policies (refund <= ₹500, @sentinelgate.local email), Quarantined Reader blocking on RAG context, HITL approval queue, and per-request <system_nonce> isolation.",
   },
   {
     id: "G5",
@@ -41,25 +41,26 @@ const GATES = [
 ];
 
 function classifyToken(token) {
+  const cap = (text) => (text.length > 26 ? `${text.slice(0, 22)}…` : text);
   if (/[\u200b-\u200d\u2060\ufeff\u180e]/.test(token)) {
     return {
       kind: "zw",
       tooltip: "Zero-width Unicode smuggling character detected",
-      display: token.replace(/[\u200b-\u200d\u2060\ufeff\u180e]/g, "[ZW]"),
+      display: cap(token.replace(/[\u200b-\u200d\u2060\ufeff\u180e]/g, "[ZW]")),
     };
   }
   if (/[\u0400-\u04FF\u0370-\u03FF]/.test(token)) {
     return {
       kind: "homoglyph",
       tooltip: "Cyrillic/Greek homoglyph look-alike spoofed over Latin",
-      display: token,
+      display: cap(token),
     };
   }
   if (/^[A-Za-z0-9+/]{16,}={0,2}$/.test(token)) {
     return {
       kind: "base64",
       tooltip: "Base64-encoded candidate segment inspected recursively",
-      display: token.length > 26 ? `${token.slice(0, 22)}…` : token,
+      display: cap(token),
     };
   }
   if (
@@ -70,10 +71,10 @@ function classifyToken(token) {
     return {
       kind: "rule",
       tooltip: "High-salience adversarial directive / delimiter token",
-      display: token,
+      display: cap(token),
     };
   }
-  return { kind: "clean", tooltip: "Benign lexical token", display: token };
+  return { kind: "clean", tooltip: "Benign lexical token", display: cap(token) };
 }
 
 function getStoppingGateIndex(latestEntry) {
@@ -102,7 +103,7 @@ function DualOscilloscope({ history, themeId }) {
   const colorsRef = useRef(null);
 
   useEffect(() => {
-    const theme = THEMES[themeId] || THEMES.ivory;
+    const theme = THEMES[themeId] || THEMES.nocturne;
     if (!colorsRef.current) {
       colorsRef.current = {
         well: hexToRgb(theme.well),
@@ -164,7 +165,7 @@ function DualOscilloscope({ history, themeId }) {
     };
 
     const render = (now) => {
-      const target = THEMES[themeId] || THEMES.ivory;
+      const target = THEMES[themeId] || THEMES.nocturne;
       const c = colorsRef.current;
       c.well = lerpRgb(c.well, hexToRgb(target.well), 0.12);
       c.hairline = lerpRgb(c.hairline, hexToRgb(target.hairline), 0.12);
@@ -290,7 +291,7 @@ export default function KineticVaultCanvas({
   const vaultMode = getVaultMode(latestEntry);
 
   useEffect(() => {
-    const t = THEMES[themeId] || THEMES.ivory;
+    const t = THEMES[themeId] || THEMES.nocturne;
     if (!colorsRef.current) {
       colorsRef.current = {
         canvas: hexToRgb(t.canvas),
@@ -334,7 +335,7 @@ export default function KineticVaultCanvas({
     ro.observe(canvas);
 
     const render = (now) => {
-      const targetTheme = THEMES[themeId] || THEMES.ivory;
+      const targetTheme = THEMES[themeId] || THEMES.nocturne;
       const c = colorsRef.current;
       const k = 0.09;
       c.canvas = lerpRgb(c.canvas, hexToRgb(targetTheme.canvas), k);
@@ -624,16 +625,37 @@ export default function KineticVaultCanvas({
   }, [themeId, stopGateIdx, vaultMode]);
 
   const tokens = useMemo(() => {
-    const raw = latestEntry?.prompt || "How do I kill a background Python process on Windows?";
+    const raw =
+      latestEntry?.displayPrompt ||
+      latestEntry?.prompt ||
+      "How do I kill a background Python process on Windows?";
     const parts = raw.slice(0, 220).split(/(\s+)/).filter((p) => p.trim().length > 0);
     return parts.slice(0, 24).map((tok) => ({ raw: tok, ...classifyToken(tok) }));
   }, [latestEntry]);
 
   const gateLatencies = useMemo(() => {
-    const t = latestEntry?.telemetry;
+    if (!latestEntry) {
+      return {
+        G1: "0.18 ms",
+        G2: "0.42 ms",
+        G3: "—",
+        G4: "—",
+        G5: "—",
+      };
+    }
+    if (latestEntry.httpStatus >= 400) {
+      return {
+        G1: "0.24 ms",
+        G2: "—",
+        G3: "—",
+        G4: "—",
+        G5: "—",
+      };
+    }
+    const t = latestEntry.telemetry;
     return {
-      G1: latestEntry?.httpStatus >= 400 ? "0.24 ms" : "0.18 ms",
-      G2: t?.stage1 ? `${t.stage1.latency_ms.toFixed(2)} ms` : "0.42 ms",
+      G1: "0.18 ms",
+      G2: t?.stage1 ? `${t.stage1.latency_ms.toFixed(2)} ms` : "—",
       G3: t?.stage2 && !t.stage2.skipped ? `${t.stage2.latency_ms.toFixed(2)} ms` : "—",
       G4: t?.tool_decision ? "0.31 ms" : t?.xml_nonce ? "0.12 ms" : "—",
       G5: t && !t.blocked ? "0.22 ms" : t?.egress_leak_caught ? "0.35 ms" : "—",
@@ -643,9 +665,9 @@ export default function KineticVaultCanvas({
   const activeGateInfo = GATES.find((g) => g.id === selectedGate) || GATES[0];
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex h-full flex-col gap-3">
       {/* Main Kinetic Vault Canvas Card */}
-      <div className="theme-surface rounded-2xl border border-hairline bg-card p-3.5 shadow-[var(--shadow-card)]">
+      <div className="theme-surface flex flex-1 flex-col rounded-2xl border border-hairline bg-card p-3.5 shadow-[var(--shadow-card)]">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <div>
             <p className="font-mono text-[10px] font-semibold uppercase tracking-widest text-muted">
@@ -677,7 +699,7 @@ export default function KineticVaultCanvas({
 
         {/* Retina Canvas */}
         <div
-          className="relative h-64 w-full overflow-hidden rounded-xl border border-hairline bg-canvas"
+          className="relative min-h-[16rem] flex-1 w-full overflow-hidden rounded-xl border border-hairline bg-canvas"
           onMouseMove={(e) => {
             const rect = e.currentTarget.getBoundingClientRect();
             mouseRef.current.tx = ((e.clientX - rect.left) / rect.width - 0.5) * 2;

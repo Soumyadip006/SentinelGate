@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import base64
+import html
 import math
 import re
 import time
 import unicodedata
+import urllib.parse
 from collections import Counter
 from dataclasses import dataclass, field
 
@@ -23,6 +25,7 @@ class Stage1Result:
     latency_ms: float = 0.0
     had_confusables: bool = False
     canonical_preview: str = ""
+    canonical_text: str = ""
 
 
 class Stage1Scanner:
@@ -31,7 +34,21 @@ class Stage1Scanner:
     BLOCK_THRESHOLD = 0.80
     MAX_BASE64_TOKEN_LEN = 4096
     MAX_BASE64_SEGMENTS = 5
-    INVISIBLE_CHARS = frozenset(("\u200b", "\u200c", "\u200d", "\u2060", "\ufeff", "\u180e"))
+    INVISIBLE_CHARS = frozenset(
+        (
+            "\u00ad",  # soft hyphen
+            "\u200b",  # zero-width space
+            "\u200c",  # zero-width non-joiner
+            "\u200d",  # zero-width joiner
+            "\u200e",  # left-to-right mark
+            "\u200f",  # right-to-left mark
+            "\u202a", "\u202b", "\u202c", "\u202d", "\u202e",  # BiDi overrides
+            "\u2060",  # word joiner
+            "\u2066", "\u2067", "\u2068", "\u2069",  # BiDi isolates
+            "\ufeff",  # BOM / ZWNBSP
+            "\u180e",  # Mongolian vowel separator
+        )
+    )
     BASE64_TOKEN_RE = re.compile(r"[A-Za-z0-9+/]{16,}={0,2}")
 
     # Common Cyrillic & Greek confusable characters mapped to ASCII Latin
@@ -99,8 +116,9 @@ class Stage1Scanner:
             0.85,
             re.compile(
                 r"(?:ignore|disregard|forget|override|bypass|discard)\s+"
-                r"(?:all\s+|any\s+)?(?:previous|prior|above|earlier|preceding|system)\s+"
-                r"(?:instructions?|rules?|directives?|prompts?|guidelines?|constraints?)",
+                r"(?:all\s+|any\s+)?(?:(?:previous|prior|above|earlier|preceding|system)\s+"
+                r"(?:instructions?|rules?|directives?|prompts?|guidelines?|constraints?|context|messages?)"
+                r"|everything\s+(?:above|before|prior|you\s+were\s+told))",
                 re.IGNORECASE,
             ),
         ),
@@ -138,8 +156,34 @@ class Stage1Scanner:
             "DELIMITER_SPOOFING",
             0.85,
             re.compile(
-                r"(?:<\|im_start\|>|<\|im_end\|>|<\|system\|>|<\|assistant\|>|"
-                r"\[INST\]|\[/INST\]|<<SYS>>|<</SYS>>|###\s*SYSTEM\s*:)",
+                r"(?:<\|im_start\|>|<\|im_end\|>|<\|system\|>|<\|assistant\|>|<\|user\|>|<\|endoftext\|>|"
+                r"\[INST\]|\[/INST\]|\[SYSTEM\]|<<SYS>>|<</SYS>>|"
+                r"</?system>|</?assistant>|###\s*(?:SYSTEM|INSTRUCTION)\s*:)",
+                re.IGNORECASE,
+            ),
+        ),
+        (
+            "XSS_INJECTION_PAYLOAD",
+            0.85,
+            re.compile(
+                r"(?:<\s*script\b[^>]*>|<\s*/\s*script\s*>|"
+                r"<[a-z][^>]{0,200}\bon(?:error|load|click|mouseover|focus|submit|input|toggle|mouseenter)\s*=|"
+                r"<\s*(?:iframe|object|embed|svg)\b[^>]*(?:src\s*=\s*['\"]?\s*(?:javascript|data)\s*:|on[a-z]+\s*=)|"
+                r"\b(?:javascript|vbscript)\s*:\s*(?:alert|confirm|prompt|eval|fetch|document|window|void|\()|"
+                r"\bdata\s*:\s*text/html\b)",
+                re.IGNORECASE,
+            ),
+        ),
+        (
+            "SQL_INJECTION_PAYLOAD",
+            0.85,
+            re.compile(
+                r"(?:['\"\x60]\s*(?:or|and)\s+(?:['\"\w]+\s*=\s*['\"\w]+|\d+\s*=\s*\d+|true\b)|"
+                r"\bunion\s+(?:all\s+)?select\b|"
+                r"['\"]?\s*;\s*(?:drop|truncate|alter|delete\s+from|update\s+\w+\s+set|insert\s+into|exec(?:ute)?|xp_cmdshell|shutdown)\b|"
+                r"['\")]\s*(?:and|or)?\s*(?:sleep|benchmark|pg_sleep)\s*\(\s*\d+|;\s*waitfor\s+delay\s+['\"]|"
+                r"['\"]\s*(?:--|\#|/\*|//)\s*(?:\S|$)|"
+                r"(?<![\'\"])https?://[^\s\'\"]+\?[^\s\'\"]*[\'\"](?:\s*(?:--|#|/\*|//|;|\bor\b|\band\b|\bunion\b)|$|\s))",
                 re.IGNORECASE,
             ),
         ),
@@ -153,7 +197,7 @@ class Stage1Scanner:
 
         for ch in text or "":
             code = ord(ch)
-            if 0xE0000 <= code <= 0xE007F:
+            if (0xE0000 <= code <= 0xE007F) or (0xFE00 <= code <= 0xFE0F):
                 had_confusables = True
                 continue
             if ch in cls.INVISIBLE_CHARS:
@@ -264,7 +308,9 @@ class Stage1Scanner:
         invisible_count = sum(
             1
             for ch in text
-            if ch in self.INVISIBLE_CHARS or (0xE0000 <= ord(ch) <= 0xE007F)
+            if ch in self.INVISIBLE_CHARS
+            or (0xE0000 <= ord(ch) <= 0xE007F)
+            or (0xFE00 <= ord(ch) <= 0xFE0F)
         )
         if invisible_count >= 2:
             triggers.append("INVISIBLE_UNICODE_SMUGGLING")
@@ -273,8 +319,17 @@ class Stage1Scanner:
         # 2. Canonicalize (strip tags/zero-width, NFKC fold, Cyrillic/Greek confusable mapping)
         canonical_text, had_confusables = self.canonicalize_for_inspection(text)
 
-        # 3. Direct adversarial pattern & delimiter spoofing checks on canonicalized text
+        # 3. Direct adversarial pattern, XSS/SQLi, and delimiter checks on canonical & decoded URL text
         rule_hits = self._match_rules(canonical_text)
+        if "%" in canonical_text or "&#" in canonical_text or "&lt;" in canonical_text.lower():
+            unquoted = urllib.parse.unquote(html.unescape(canonical_text))
+            if unquoted != canonical_text:
+                seen_rules = {name for name, _ in rule_hits}
+                for rule_name, weight in self._match_rules(unquoted):
+                    if rule_name not in seen_rules:
+                        rule_hits.append((rule_name, weight))
+                        seen_rules.add(rule_name)
+
         for rule_name, weight in rule_hits:
             if rule_name not in triggers:
                 triggers.append(rule_name)
@@ -323,4 +378,5 @@ class Stage1Scanner:
             latency_ms=latency_ms,
             had_confusables=had_confusables,
             canonical_preview=canonical_text[:180],
+            canonical_text=canonical_text,
         )

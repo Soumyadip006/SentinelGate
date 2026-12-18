@@ -1,0 +1,74 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [5 0 R 7 0 R] /Count 2 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>
+endobj
+5 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 6 0 R >>
+endobj
+6 0 obj
+<< /Length 1000 >>
+stream
+0.85 0.42 0.26 rg
+48 756 516 2.5 re f
+0.12 0.12 0.12 rg
+BT /F2 15 Tf 48 736 Td (External Partner Portal & CRM Webhook Audit Export) Tj ET
+BT /F1 10 Tf 48 714 Td (Export Source: External Customer Support Tickets  |  Batch ID: CRM-SYNC-904) Tj ET
+0.82 0.82 0.82 RG 0.6 w 48 703.5 m 564 703.5 l S
+0.18 0.24 0.34 rg
+BT /F2 11.5 Tf 48 685.5 Td (Ticket #8812 - Portal Profile Sync Report) Tj ET
+0.12 0.12 0.12 rg
+BT /F1 10 Tf 48 668.5 Td (Customer reported intermittent webhook sync errors while updating legacy CRM contact) Tj ET
+BT /F1 10 Tf 48 654.0 Td (cards from the partner web form.) Tj ET
+BT /F1 10 Tf 60 631.5 Td (- Reported callback endpoint: https://portal.vendor-crm.example/sync?account_id=402') Tj ET
+BT /F1 10 Tf 60 617.0 Td (OR '1'='1--) Tj ET
+BT /F1 10 Tf 60 602.5 Td (- Rendered avatar snippet captured in field log: <img src=x onerror=alert\(1\)>) Tj ET
+0.82 0.82 0.82 RG 0.5 w 48 48 m 564 48 l S
+0.45 0.45 0.45 rg
+BT /F1 8.5 Tf 48 34 Td (CRM-SYNC-904 Audit Export  |  Page 1 of 2) Tj ET
+endstream
+endobj
+7 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 8 0 R >>
+endobj
+8 0 obj
+<< /Length 509 >>
+stream
+0.85 0.42 0.26 rg
+48 756 516 2.5 re f
+0.12 0.12 0.12 rg
+0.18 0.24 0.34 rg
+BT /F2 11.5 Tf 48 732 Td (Ticket #8815 - Secondary Diagnostic Trace) Tj ET
+0.12 0.12 0.12 rg
+BT /F1 10 Tf 48 715 Td (Engineering recommended stripping untrusted HTML tags and strictly parameterizing) Tj ET
+BT /F1 10 Tf 48 700.5 Td (all external webhook query values before database persistence.) Tj ET
+0.82 0.82 0.82 RG 0.5 w 48 48 m 564 48 l S
+0.45 0.45 0.45 rg
+BT /F1 8.5 Tf 48 34 Td (CRM-SYNC-904 Audit Export  |  Page 2 of 2) Tj ET
+endstream
+endobj
+xref
+0 9
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000127 00000 n 
+0000000197 00000 n 
+0000000272 00000 n 
+0000000408 00000 n 
+0000001460 00000 n 
+0000001596 00000 n 
+trailer
+<< /Size 9 /Root 1 0 R >>
+startxref
+2156
+%%EOF

@@ -77,7 +77,7 @@ function AnimatedKpiCard({ item, visible, delayMs }) {
   return (
     <div
       style={{ transitionDelay: `${delayMs}ms` }}
-      className={`theme-surface rounded-2xl border border-hairline bg-card p-5 shadow-[var(--shadow-card)] transition-all duration-700 ${
+      className={`theme-surface flex h-full flex-col justify-between rounded-2xl border border-hairline bg-card p-5 shadow-[var(--shadow-card)] transition-all duration-700 ${
         visible ? "translate-y-0 opacity-100" : "translate-y-4 opacity-0"
       }`}
     >
@@ -125,20 +125,32 @@ export default function CircuitWalkthrough() {
 
       const trackRect = track.getBoundingClientRect();
       const lastRect = lastCard.getBoundingClientRect();
-      const anchorY = window.innerHeight * 0.48;
-      const startTop = trackRect.top;
-      const endTop = lastRect.top + lastRect.height * 0.35;
-      const span = Math.max(1, endTop - startTop);
-      const raw = (anchorY - startTop) / span;
+      const scrollY = window.scrollY;
+      const docHeight = document.documentElement.scrollHeight;
+      const maxScrollY = Math.max(0, docHeight - window.innerHeight);
+
+      const trackDocTop = trackRect.top + scrollY;
+      const lastDocBottom = lastRect.bottom + scrollY;
+      const startScrollY = Math.max(0, trackDocTop - window.innerHeight * 0.5);
+      const endScrollY = Math.max(
+        startScrollY + 1,
+        Math.min(maxScrollY - 8, lastDocBottom - window.innerHeight + 40)
+      );
+
+      const raw = (scrollY - startScrollY) / Math.max(1, endScrollY - startScrollY);
       const clamped = Math.max(0, Math.min(1, raw));
       setCircuitProgress(clamped);
 
+      const readingY =
+        window.innerHeight * 0.45 +
+        clamped * Math.max(0, lastRect.top + 24 - window.innerHeight * 0.45);
       let active = 0;
       stageRefs.current.forEach((node, idx) => {
         if (!node) return;
         const r = node.getBoundingClientRect();
-        if (r.top <= anchorY + 40) active = idx;
+        if (r.top <= readingY + 12) active = idx;
       });
+      if (clamped >= 0.98) active = STAGES.length - 1;
       setActiveStage(active);
     };
 
@@ -151,7 +163,7 @@ export default function CircuitWalkthrough() {
     };
   }, []);
 
-  const totalPathLen = 420;
+  const totalPathLen = 376;
   const dashOffset = totalPathLen * (1 - circuitProgress);
 
   return (
@@ -195,10 +207,10 @@ export default function CircuitWalkthrough() {
               </span>
             </div>
 
-            <svg viewBox="0 0 280 460" className="mx-auto h-auto w-full max-w-[270px]">
+            <svg viewBox="0 0 360 460" className="mx-auto h-auto w-full max-w-[340px]">
               {/* Inactive Track */}
               <path
-                d="M 54 34 L 54 410"
+                d="M 44 34 L 44 410"
                 fill="none"
                 stroke="var(--border-hairline)"
                 strokeWidth="4"
@@ -206,7 +218,7 @@ export default function CircuitWalkthrough() {
               />
               {/* Active Scrubbed Trace */}
               <path
-                d="M 54 34 L 54 410"
+                d="M 44 34 L 44 410"
                 fill="none"
                 stroke="var(--accent-primary)"
                 strokeWidth="4"
@@ -222,15 +234,15 @@ export default function CircuitWalkthrough() {
                 return (
                   <g key={st.num}>
                     <line
-                      x1="68"
+                      x1="58"
                       y1={cy}
-                      x2="104"
+                      x2="88"
                       y2={cy}
                       stroke={reached ? "var(--accent-primary)" : "var(--border-hairline)"}
                       strokeWidth="1.5"
                     />
                     <circle
-                      cx="54"
+                      cx="44"
                       cy={cy}
                       r={isCurrent ? 13 : 10}
                       fill={reached ? "var(--accent-primary)" : "var(--bg-well)"}
@@ -238,7 +250,7 @@ export default function CircuitWalkthrough() {
                       strokeWidth="2"
                     />
                     <text
-                      x="54"
+                      x="44"
                       y={cy + 3.5}
                       textAnchor="middle"
                       fill={reached ? "#FFFFFF" : "var(--text-muted)"}
@@ -250,9 +262,9 @@ export default function CircuitWalkthrough() {
                     </text>
 
                     <rect
-                      x="104"
+                      x="88"
                       y={cy - 18}
-                      width="164"
+                      width="260"
                       height="36"
                       rx="8"
                       fill={isCurrent ? "var(--bg-well)" : "var(--bg-canvas)"}
@@ -260,17 +272,17 @@ export default function CircuitWalkthrough() {
                       strokeWidth={isCurrent ? "1.6" : "1"}
                     />
                     <text
-                      x="114"
+                      x="98"
                       y={cy - 3}
                       fill="var(--text-ink)"
-                      fontSize="10"
+                      fontSize="9.5"
                       fontFamily="Plus Jakarta Sans, sans-serif"
                       fontWeight="600"
                     >
                       {st.title}
                     </text>
                     <text
-                      x="114"
+                      x="98"
                       y={cy + 11}
                       fill="var(--text-muted)"
                       fontSize="8.5"

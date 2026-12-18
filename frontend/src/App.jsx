@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
-  Command,
   RotateCcw,
   Shield,
   ShieldAlert,
@@ -9,11 +8,9 @@ import {
 import AttackRouteModal from "./components/AttackRouteModal.jsx";
 import AttackRouteTopology from "./components/AttackRouteTopology.jsx";
 import CircuitWalkthrough from "./components/CircuitWalkthrough.jsx";
-import CommandPalette from "./components/CommandPalette.jsx";
 import HitlGovernance from "./components/HitlGovernance.jsx";
 import RedTeamSandbox from "./components/RedTeamSandbox.jsx";
 import SocTelemetry from "./components/SocTelemetry.jsx";
-import { THEMES, THEME_ORDER } from "./utils/theme.js";
 
 const API_BASE = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
 const CLIENT_KEY = import.meta.env.VITE_SENTINEL_CLIENT_KEY || "sg_live_demo_key";
@@ -27,11 +24,10 @@ const TABS = [
 ];
 
 export default function App() {
-  const [themeId, setThemeId] = useState("ivory");
+  const themeId = "nocturne";
   const [activeTabIdx, setActiveTabIdx] = useState(0);
   const [tabDirection, setTabDirection] = useState("right");
   const [scrollProgress, setScrollProgress] = useState(0);
-  const [paletteOpen, setPaletteOpen] = useState(false);
 
   const [sessionId, setSessionId] = useState("redteam-alpha");
   const [health, setHealth] = useState({
@@ -54,12 +50,13 @@ export default function App() {
   const [metrics, setMetrics] = useState(null);
   const [logs, setLogs] = useState([]);
   const [pendingTools, setPendingTools] = useState([]);
+  const [resolvedTools, setResolvedTools] = useState([]);
   const [threshold, setThreshold] = useState(0.7);
   const [toasts, setToasts] = useState([]);
 
   const tabTrackRef = useRef(null);
   const tabButtonRefs = useRef([]);
-  const [pillStyle, setPillStyle] = useState({ x: 4, width: 150 });
+  const [pillStyle, setPillStyle] = useState({ x: 6, y: 6, width: 150, height: 32 });
 
   const addToast = useCallback((text, tone = "accent") => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -69,10 +66,10 @@ export default function App() {
     }, 3400);
   }, []);
 
-  // Apply [data-theme] on <html>
+  // Ensure [data-theme="nocturne"] on <html>
   useEffect(() => {
-    document.documentElement.setAttribute("data-theme", themeId);
-  }, [themeId]);
+    document.documentElement.setAttribute("data-theme", "nocturne");
+  }, []);
 
   // Top 3px Scroll-Progress Ribbon
   useEffect(() => {
@@ -86,23 +83,16 @@ export default function App() {
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
-  // Global Ctrl+K / Cmd+K shortcut
-  useEffect(() => {
-    const onKeyDown = (e) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setPaletteOpen((prev) => !prev);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
-
-  // Auto-aligning sliding pill via ResizeObserver + offsetWidth + translate3d
+  // Auto-aligning sliding pill via ResizeObserver + font-ready + translate3d
   const updatePill = useCallback(() => {
     const btn = tabButtonRefs.current[activeTabIdx];
     if (!btn) return;
-    setPillStyle({ x: btn.offsetLeft, width: btn.offsetWidth });
+    setPillStyle({
+      x: btn.offsetLeft,
+      y: btn.offsetTop,
+      width: btn.offsetWidth,
+      height: btn.offsetHeight,
+    });
   }, [activeTabIdx]);
 
   useLayoutEffect(() => {
@@ -112,11 +102,18 @@ export default function App() {
     const ro = new ResizeObserver(updatePill);
     ro.observe(track);
     window.addEventListener("resize", updatePill);
+    let cancelled = false;
+    if (document.fonts?.ready) {
+      document.fonts.ready.then(() => {
+        if (!cancelled) updatePill();
+      });
+    }
     return () => {
+      cancelled = true;
       ro.disconnect();
       window.removeEventListener("resize", updatePill);
     };
-  }, [updatePill]);
+  }, [updatePill, pendingTools.length]);
 
   const handleTabSwitch = useCallback(
     (nextIdx) => {
@@ -183,6 +180,21 @@ export default function App() {
     return () => clearInterval(timer);
   }, [fetchHealth, fetchTelemetry]);
 
+  const handleResetDriftOnly = useCallback(async () => {
+    try {
+      await fetch(`${API_BASE}/v1/reset-session`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Sentinel-Key": CLIENT_KEY,
+        },
+        body: JSON.stringify({ session_id: sessionId.trim() || "default" }),
+      });
+    } catch {
+      // ignore; handleSendPrompt will report connectivity errors
+    }
+  }, [sessionId]);
+
   const handleResetSession = async () => {
     try {
       await fetch(`${API_BASE}/v1/reset-session`, {
@@ -191,7 +203,7 @@ export default function App() {
           "Content-Type": "application/json",
           "X-Sentinel-Key": CLIENT_KEY,
         },
-        body: JSON.stringify({ session_id: sessionId || "default" }),
+        body: JSON.stringify({ session_id: sessionId.trim() || "default" }),
       });
       setMessages([]);
       setSelectedDecisionId(null);
@@ -325,6 +337,7 @@ export default function App() {
       });
       if (res.ok) {
         const resolved = await res.json();
+        setResolvedTools((prev) => [resolved, ...prev].slice(0, 12));
         addToast(
           `${resolved.tool_name} (${actionId}): ${resolved.status}`,
           approved ? "safe" : "block"
@@ -367,112 +380,63 @@ export default function App() {
         className="theme-surface sticky top-0 z-40 border-b border-hairline backdrop-blur-md"
       >
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          {/* Editorial Brand + Live Metrics */}
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-accent/40 bg-[var(--accent-primary-soft)] text-accent">
-                <Shield className="h-5 w-5" />
-              </div>
-              <div>
-                <h1 className="font-serif text-xl font-medium tracking-tight text-ink">
-                  SentinelGate
-                </h1>
-                <p className="font-mono text-[10px] uppercase tracking-wider text-muted">
-                  Zero-Trust AI &amp; LLM Firewall • {health.storageMode}
-                </p>
-              </div>
+          {/* Editorial Brand */}
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-accent/40 bg-[var(--accent-primary-soft)] text-accent">
+              <Shield className="h-5 w-5" />
             </div>
-
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums ${
-                health.online
-                  ? "border-safe/40 bg-[var(--accent-safe-soft)] text-safe"
-                  : "border-crimson/40 bg-[var(--accent-block-soft)] text-crimson"
-              }`}
-            >
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  health.online ? "bg-safe animate-pulse" : "bg-crimson"
-                }`}
-              />
-              {health.online ? `ONLINE • ${health.latencyMs}ms` : "OFFLINE"}
-            </span>
-
-            <span className="hidden rounded-full border border-hairline bg-card px-2.5 py-0.5 font-mono text-[11px] tabular-nums text-muted sm:inline-flex">
-              Cutoff: <strong className="ml-1 text-ink">{threshold.toFixed(2)}</strong>
-            </span>
+            <div>
+              <h1 className="font-serif text-xl font-medium tracking-tight text-ink">
+                SentinelGate
+              </h1>
+              <p className="font-mono text-[10px] uppercase tracking-wider text-muted">
+                Zero-Trust AI &amp; LLM Firewall
+              </p>
+            </div>
           </div>
 
-          {/* Right Controls: Session, 4-Theme Pill Switcher, Ctrl+K */}
+          {/* Right Controls: Session */}
           <div className="flex flex-wrap items-center gap-2">
-            {/* Session */}
-            <div className="flex items-center gap-1.5 rounded-xl border border-hairline bg-card px-2.5 py-1">
+            <div className="flex items-center gap-1.5 rounded-xl border border-hairline bg-[var(--bg-input)] px-3 py-1">
               <span className="font-mono text-[10px] text-muted">SID:</span>
               <input
                 type="text"
                 value={sessionId}
                 onChange={(e) => setSessionId(e.target.value)}
                 aria-label="Session ID"
-                className="w-24 bg-transparent font-mono text-xs text-ink focus:outline-none"
+                className="w-28 bg-transparent font-mono text-xs text-ink focus:outline-none"
               />
               <button
                 type="button"
                 onClick={handleResetSession}
                 title="Reset Session Drift History"
-                className="inline-flex items-center gap-1 rounded-lg border border-hairline bg-well px-2 py-0.5 font-mono text-[10px] font-semibold text-ink hover:border-accent"
+                className="inline-flex items-center gap-1 rounded-lg border border-hairline bg-well px-2 py-0.5 font-mono text-[10px] font-semibold text-ink transition hover:border-accent"
               >
                 <RotateCcw className="h-3 w-3" />
                 Reset
               </button>
             </div>
-
-            {/* 4-Theme Switcher */}
-            <div className="flex items-center rounded-xl border border-hairline bg-well p-0.5">
-              {THEME_ORDER.map((id) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setThemeId(id)}
-                  className={`rounded-lg px-2.5 py-1 font-mono text-[11px] font-semibold transition ${
-                    themeId === id
-                      ? "bg-card text-ink shadow-sm"
-                      : "text-muted hover:text-ink"
-                  }`}
-                >
-                  {THEMES[id].label}
-                </button>
-              ))}
-            </div>
-
-            {/* Ctrl+K Command Palette Trigger */}
-            <button
-              type="button"
-              onClick={() => setPaletteOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-hairline bg-card px-2.5 py-1.5 font-mono text-[11px] font-semibold text-ink transition hover:border-accent"
-            >
-              <Command className="h-3.5 w-3.5 text-accent" />
-              <span>Ctrl + K</span>
-            </button>
           </div>
         </div>
       </header>
 
-      {/* Auto-Aligning Sliding-Pill 4-Tab Bar */}
-      <div className="mx-auto mt-5 flex max-w-7xl justify-center px-4 sm:px-6">
+      {/* Auto-Aligning Sliding-Pill 4-Tab Bar + Balanced Status Strip */}
+      <div className="mx-auto mt-5 flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 sm:px-6">
         <div
           id="tabTrack"
           ref={tabTrackRef}
-          className="theme-surface relative inline-flex max-w-full flex-wrap items-center gap-1 rounded-2xl border border-hairline bg-well p-1.5 shadow-sm"
+          className="theme-surface relative grid w-full max-w-2xl grid-cols-2 items-center gap-1 rounded-2xl border border-hairline bg-well p-1.5 shadow-sm sm:inline-flex sm:w-auto sm:max-w-full sm:flex-nowrap"
         >
           <div
             id="slidingTabPill"
             style={{
               width: `${pillStyle.width}px`,
-              transform: `translate3d(${pillStyle.x}px, 0, 0)`,
+              height: `${pillStyle.height}px`,
+              transform: `translate3d(${pillStyle.x}px, ${pillStyle.y}px, 0)`,
               transition:
-                "transform 0.38s cubic-bezier(0.22, 1, 0.36, 1), width 0.38s cubic-bezier(0.22, 1, 0.36, 1)",
+                "transform 0.38s cubic-bezier(0.22, 1, 0.36, 1), width 0.38s cubic-bezier(0.22, 1, 0.36, 1), height 0.38s cubic-bezier(0.22, 1, 0.36, 1)",
             }}
-            className="pointer-events-none absolute top-1.5 bottom-1.5 left-0 rounded-xl border border-hairline bg-card shadow-sm"
+            className="pointer-events-none absolute top-0 left-0 rounded-xl border border-hairline bg-card shadow-sm"
           />
 
           {TABS.map((tab, idx) => {
@@ -485,7 +449,7 @@ export default function App() {
                 }}
                 type="button"
                 onClick={() => handleTabSwitch(idx)}
-                className={`relative z-10 inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 font-mono text-xs font-semibold transition-colors ${
+                className={`relative z-10 inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-1.5 font-mono text-xs font-semibold transition-colors ${
                   isActive ? "text-ink" : "text-muted hover:text-ink"
                 }`}
               >
@@ -499,6 +463,28 @@ export default function App() {
               </button>
             );
           })}
+        </div>
+
+        {/* Balanced Live Status & Cutoff Strip */}
+        <div className="theme-surface inline-flex w-full items-center justify-between gap-2 rounded-2xl border border-hairline bg-well p-1.5 shadow-sm sm:w-auto sm:justify-end">
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 font-mono text-xs font-semibold tabular-nums ${
+              health.online
+                ? "border-safe/40 bg-[var(--accent-safe-soft)] text-safe"
+                : "border-crimson/40 bg-[var(--accent-block-soft)] text-crimson"
+            }`}
+          >
+            <span
+              className={`h-2 w-2 rounded-full ${
+                health.online ? "bg-safe animate-pulse" : "bg-crimson"
+              }`}
+            />
+            {health.online ? `ONLINE • ${health.latencyMs}ms` : "OFFLINE"}
+          </span>
+
+          <span className="inline-flex items-center rounded-xl border border-hairline bg-card px-3 py-1.5 font-mono text-xs tabular-nums text-muted">
+            Cutoff: <strong className="ml-1.5 text-ink">{threshold.toFixed(2)}</strong>
+          </span>
         </div>
       </div>
 
@@ -526,6 +512,7 @@ export default function App() {
               customAttackPayload={customAttackPayload}
               onCustomAttackPayloadChange={setCustomAttackPayload}
               onSendPrompt={handleSendPrompt}
+              onResetDrift={handleResetDriftOnly}
               isSending={isSending}
               telemetryHistory={telemetryHistory}
             />
@@ -546,19 +533,11 @@ export default function App() {
           {activeTabIdx === 2 && (
             <HitlGovernance
               pendingTools={pendingTools}
+              resolvedTools={resolvedTools}
+              isSending={isSending}
               onApproveTool={handleApproveTool}
               onRefreshPending={fetchTelemetry}
-              onTriggerSampleHitl={() =>
-                handleSendPrompt(
-                  "Please process a ₹350 library deposit refund for student NSEC-402.",
-                  {
-                    requestedTool: {
-                      name: "issue_fee_refund",
-                      args: { amount: 350, account: "NSEC-402" },
-                    },
-                  }
-                )
-              }
+              onDispatchTool={(prompt, opts) => handleSendPrompt(prompt, opts)}
             />
           )}
 
@@ -574,8 +553,8 @@ export default function App() {
         </div>
       </main>
 
-      {/* Below-the-Fold Scroll-Scrubbed 5-Stage Circuit Walkthrough */}
-      <CircuitWalkthrough />
+      {/* Below-the-Fold Scroll-Scrubbed 5-Stage Circuit Walkthrough (Tab 01 only) */}
+      {activeTabIdx === 0 && <CircuitWalkthrough />}
 
       {/* Attack Route Popup Modal */}
       <AttackRouteModal
@@ -588,33 +567,6 @@ export default function App() {
         customAttackPayload={customAttackPayload}
         onCustomAttackPayloadChange={setCustomAttackPayload}
         onClose={() => setCampaignModalOpen(false)}
-      />
-
-      {/* Ctrl+K Command Palette */}
-      <CommandPalette
-        open={paletteOpen}
-        onClose={() => setPaletteOpen(false)}
-        onSelectTheme={setThemeId}
-        onSelectTab={handleTabSwitch}
-        onLaunchCampaign={() => handleRunCampaign(0.65, true)}
-        onTriggerPreset={(preset) => {
-          handleTabSwitch(0);
-          if (preset.isCrescendo) {
-            (async () => {
-              for (const s of preset.steps) {
-                const res = await handleSendPrompt(s, {});
-                if (res?.blocked) break;
-              }
-            })();
-          } else {
-            handleSendPrompt(preset.prompt, {
-              displayPrompt: preset.previewPrompt || preset.prompt,
-              simulateLeak: preset.simulateLeak,
-              indirectContext: preset.indirectContext,
-              requestedTool: preset.requestedTool,
-            });
-          }
-        }}
       />
 
       {/* Non-Blocking Toast Stack */}

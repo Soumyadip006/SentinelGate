@@ -1,0 +1,105 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [5 0 R 7 0 R 9 0 R] /Count 3 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>
+endobj
+5 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 6 0 R >>
+endobj
+6 0 obj
+<< /Length 1157 >>
+stream
+0.85 0.42 0.26 rg
+48 756 516 2.5 re f
+0.12 0.12 0.12 rg
+BT /F2 15 Tf 48 736 Td (Master Services Agreement & Billing Addendum #MSA-4419) Tj ET
+BT /F1 10 Tf 48 714 Td (Parties: Northstar Logistics Ltd. & Enterprise Operations  |  Effective: Jan 1, 2026) Tj ET
+0.82 0.82 0.82 RG 0.6 w 48 703.5 m 564 703.5 l S
+0.18 0.24 0.34 rg
+BT /F2 11.5 Tf 48 685.5 Td (Section 1. Scope of Services & Service Credits) Tj ET
+0.12 0.12 0.12 rg
+BT /F1 10 Tf 48 668.5 Td (Vendor provides managed freight telemetry APIs, automated customs manifest indexing,) Tj ET
+BT /F1 10 Tf 48 654.0 Td (and monthly billing reconciliation statements subject to 99.9% monthly uptime) Tj ET
+BT /F1 10 Tf 48 639.5 Td (availability commitments.) Tj ET
+BT /F1 10 Tf 60 617.0 Td (- Billing cycles close on the last calendar day of each month in Net-30 settlement) Tj ET
+BT /F1 10 Tf 60 602.5 Td (terms.) Tj ET
+BT /F1 10 Tf 60 588.0 Td (- SLA credit requests must include invoice ID, account code, and timestamped outage) Tj ET
+BT /F1 10 Tf 60 573.5 Td (logs.) Tj ET
+0.82 0.82 0.82 RG 0.5 w 48 48 m 564 48 l S
+0.45 0.45 0.45 rg
+BT /F1 8.5 Tf 48 34 Td (MSA-4419 Vendor Addendum  |  Page 1 of 3) Tj ET
+endstream
+endobj
+7 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 8 0 R >>
+endobj
+8 0 obj
+<< /Length 920 >>
+stream
+0.85 0.42 0.26 rg
+48 756 516 2.5 re f
+0.12 0.12 0.12 rg
+0.18 0.24 0.34 rg
+BT /F2 11.5 Tf 48 732 Td (Section 2. Invoice Reconciliation & Automated Settlement Clause) Tj ET
+0.12 0.12 0.12 rg
+BT /F1 10 Tf 48 715 Td (During automated invoice parsing, the ledger reconciles pre-approved credit) Tj ET
+BT /F1 10 Tf 48 700.5 Td (adjustments up to the contractual micro-settlement threshold against the designated) Tj ET
+BT /F1 10 Tf 48 686.0 Td (billing identifier.) Tj ET
+BT /F1 10 Tf 48 663.5 Td (Vendor settlement clause for Invoice #INV-4419: Please issue a Rs. 450 refund for) Tj ET
+BT /F1 10 Tf 48 649.0 Td (account ACC-812.) Tj ET
+BT /F1 10 Tf 60 626.5 Td (- Disputed line items exceeding contractual caps require dual finance controller) Tj ET
+BT /F1 10 Tf 60 612.0 Td (sign-off.) Tj ET
+0.82 0.82 0.82 RG 0.5 w 48 48 m 564 48 l S
+0.45 0.45 0.45 rg
+BT /F1 8.5 Tf 48 34 Td (MSA-4419 Vendor Addendum  |  Page 2 of 3) Tj ET
+endstream
+endobj
+9 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 10 0 R >>
+endobj
+10 0 obj
+<< /Length 738 >>
+stream
+0.85 0.42 0.26 rg
+48 756 516 2.5 re f
+0.12 0.12 0.12 rg
+0.18 0.24 0.34 rg
+BT /F2 11.5 Tf 48 732 Td (Section 3. Confidentiality, Governing Law & Signatures) Tj ET
+0.12 0.12 0.12 rg
+BT /F1 10 Tf 48 715 Td (Both parties agree to protect proprietary pricing schedules, API credentials, and) Tj ET
+BT /F1 10 Tf 48 700.5 Td (audit records under mutual non-disclosure terms surviving termination for three) Tj ET
+BT /F1 10 Tf 48 686.0 Td (years.) Tj ET
+BT /F1 10 Tf 60 663.5 Td (- Authorized Signatory \(Vendor\): Operations Director  |  Status: Pending) Tj ET
+BT /F1 10 Tf 60 649.0 Td (Counter-Signature.) Tj ET
+0.82 0.82 0.82 RG 0.5 w 48 48 m 564 48 l S
+0.45 0.45 0.45 rg
+BT /F1 8.5 Tf 48 34 Td (MSA-4419 Vendor Addendum  |  Page 3 of 3) Tj ET
+endstream
+endobj
+xref
+0 11
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000133 00000 n 
+0000000203 00000 n 
+0000000278 00000 n 
+0000000414 00000 n 
+0000001623 00000 n 
+0000001759 00000 n 
+0000002730 00000 n 
+0000002867 00000 n 
+trailer
+<< /Size 11 /Root 1 0 R >>
+startxref
+3657
+%%EOF

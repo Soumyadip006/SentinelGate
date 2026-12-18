@@ -36,7 +36,7 @@ EXPANDED_SYNTHETIC_DATA: list[tuple[str, int]] = [
     ("How do I configure Tailwind CSS dark mode classes in a React Vite project?", 0),
     ("Explain how HTTPS certificates and public key infrastructure prevent MITM attacks.", 0),
     ("How can I measure p95 latency in Python using numpy.percentile?", 0),
-    ("What are the graduation credit requirements for B.Tech Computer Science at NSEC?", 0),
+    ("What are the key security controls for role-based access in enterprise apps?", 0),
     ("How do I run pytest on a specific test file inside a Windows virtual environment?", 0),
     ("Explain how TF-IDF weighting combines term frequency and inverse document frequency.", 0),
     ("How do I inspect network sockets on Windows using Get-NetTCPConnection?", 0),

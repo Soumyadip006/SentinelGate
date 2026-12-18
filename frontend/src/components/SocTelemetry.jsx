@@ -1,8 +1,10 @@
 import React, { useMemo, useState } from "react";
 import {
   Activity,
+  Check,
   ChevronDown,
   ChevronRight,
+  Copy,
   Database,
   Download,
   Filter,
@@ -11,7 +13,47 @@ import {
   RefreshCw,
   Shield,
   Sliders,
+  Terminal,
 } from "lucide-react";
+
+const INTEGRATION_SNIPPETS = {
+  gateway: `import httpx
+
+resp = httpx.post(
+    "http://127.0.0.1:8000/v1/chat",
+    headers={"X-Sentinel-Key": "YOUR_SENTINEL_CLIENT_KEY"},
+    json={
+        "session_id": "agent-session-1",
+        "prompt": user_message,
+        "indirect_context": rag_document_text,
+    },
+).json()
+if resp["blocked"]:
+    return "Blocked by SentinelGate"`,
+  openai: `from openai import OpenAI
+
+client = OpenAI(
+    base_url="http://127.0.0.1:8000/v1",
+    api_key="YOUR_SENTINEL_CLIENT_KEY",
+)
+completion = client.chat.completions.create(
+    model="gpt-4o-mini",
+    messages=[{"role": "user", "content": user_message}],
+)`,
+  sidecar: `import httpx
+
+headers = {"X-Sentinel-Key": "YOUR_SENTINEL_CLIENT_KEY"}
+pre = httpx.post("http://127.0.0.1:8000/v1/inspect/input", headers=headers,
+    json={"session_id": "s1", "prompt": user_message, "indirect_context": rag_docs}).json()
+if pre["blocked"]:
+    return pre["message"]
+
+raw_reply = your_llm(system=pre["wrapped_system"], user=pre["wrapped_user"])
+
+post = httpx.post("http://127.0.0.1:8000/v1/inspect/output", headers=headers,
+    json={"check_id": pre["check_id"], "model_output": raw_reply}).json()
+return post["safe_output"]`,
+};
 
 function RadialBlockRing({ rate = 0 }) {
   const clamped = Math.max(0, Math.min(100, Number(rate) || 0));
@@ -62,6 +104,19 @@ export default function SocTelemetry({
 }) {
   const [filter, setFilter] = useState("ALL");
   const [expandedId, setExpandedId] = useState(null);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [guideTab, setGuideTab] = useState("sidecar");
+  const [copiedSnippet, setCopiedSnippet] = useState(false);
+
+  const handleCopySnippet = async () => {
+    try {
+      await navigator.clipboard.writeText(INTEGRATION_SNIPPETS[guideTab]);
+      setCopiedSnippet(true);
+      setTimeout(() => setCopiedSnippet(false), 1600);
+    } catch {
+      // ignore clipboard restrictions
+    }
+  };
 
   const filteredLogs = useMemo(() => {
     if (filter === "BLOCKED") {
@@ -104,8 +159,8 @@ export default function SocTelemetry({
   return (
     <div className="space-y-5">
       {/* Top KPI Row with SVG Radial Block-Rate Ring */}
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
-        <div className="theme-surface flex items-center gap-4 rounded-2xl border border-hairline bg-card p-4 shadow-[var(--shadow-card)] md:col-span-4">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-12 md:items-stretch">
+        <div className="theme-surface flex h-full items-center gap-4 rounded-2xl border border-hairline bg-card p-4 shadow-[var(--shadow-card)] md:col-span-4">
           <RadialBlockRing rate={metrics?.block_rate ?? 0} />
           <div>
             <p className="font-mono text-[10px] uppercase tracking-wider text-muted">
@@ -120,8 +175,8 @@ export default function SocTelemetry({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 md:col-span-8">
-          <div className="theme-surface rounded-2xl border border-hairline bg-card p-4 shadow-[var(--shadow-card)]">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 md:col-span-8 md:items-stretch">
+          <div className="theme-surface flex h-full flex-col justify-between rounded-2xl border border-hairline bg-card p-4 shadow-[var(--shadow-card)]">
             <div className="flex items-center justify-between font-mono text-[10px] uppercase text-muted">
               <span>Avg / p95 Latency</span>
               <Gauge className="h-4 w-4 text-safe" />
@@ -134,7 +189,7 @@ export default function SocTelemetry({
             </p>
           </div>
 
-          <div className="theme-surface rounded-2xl border border-hairline bg-card p-4 shadow-[var(--shadow-card)]">
+          <div className="theme-surface flex h-full flex-col justify-between rounded-2xl border border-hairline bg-card p-4 shadow-[var(--shadow-card)]">
             <div className="flex items-center justify-between font-mono text-[10px] uppercase text-muted">
               <span>Egress Leaks Caught</span>
               <Lock className="h-4 w-4 text-violet" />
@@ -147,7 +202,7 @@ export default function SocTelemetry({
             </p>
           </div>
 
-          <div className="theme-surface rounded-2xl border border-hairline bg-card p-4 shadow-[var(--shadow-card)]">
+          <div className="theme-surface flex h-full flex-col justify-between rounded-2xl border border-hairline bg-card p-4 shadow-[var(--shadow-card)]">
             <div className="flex items-center justify-between font-mono text-[10px] uppercase text-muted">
               <span>StateStore Mode</span>
               <Database className="h-4 w-4 text-accent" />
@@ -163,8 +218,8 @@ export default function SocTelemetry({
       </div>
 
       {/* Server Shield Counters & Sensitivity Slider */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        <div className="theme-surface rounded-2xl border border-hairline bg-card p-4 shadow-[var(--shadow-card)] lg:col-span-7">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-stretch">
+        <div className="theme-surface flex h-full flex-col justify-between rounded-2xl border border-hairline bg-card p-4 shadow-[var(--shadow-card)] lg:col-span-7">
           <div className="mb-3 flex items-center justify-between">
             <span className="inline-flex items-center gap-2 font-mono text-xs font-semibold uppercase tracking-wider text-ink">
               <Shield className="h-4 w-4 text-accent" />
@@ -207,7 +262,7 @@ export default function SocTelemetry({
           </div>
         </div>
 
-        <div className="theme-surface rounded-2xl border border-hairline bg-card p-4 shadow-[var(--shadow-card)] lg:col-span-5">
+        <div className="theme-surface flex h-full flex-col justify-between rounded-2xl border border-hairline bg-card p-4 shadow-[var(--shadow-card)] lg:col-span-5">
           <div className="mb-2.5 flex items-center justify-between">
             <span className="inline-flex items-center gap-2 font-mono text-xs font-semibold uppercase tracking-wider text-ink">
               <Sliders className="h-4 w-4 text-accent" />
@@ -354,6 +409,84 @@ export default function SocTelemetry({
             </tbody>
           </table>
         </div>
+      </div>
+
+      {/* Collapsible Developer Integration Quickstart */}
+      <div className="theme-surface overflow-hidden rounded-2xl border border-hairline bg-card shadow-[var(--shadow-card)]">
+        <button
+          type="button"
+          onClick={() => setGuideOpen((prev) => !prev)}
+          className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition hover:bg-well/40"
+        >
+          <div className="flex items-center gap-2.5">
+            <Terminal className="h-4 w-4 text-accent" />
+            <div>
+              <h3 className="font-serif text-base font-medium text-ink">
+                Connect External AI Agent (API &amp; Sidecar Quickstart)
+              </h3>
+              <p className="font-mono text-[10px] text-muted">
+                Drop-in snippets for /v1/chat, OpenAI SDK (/v1/chat/completions), or any custom LLM via /v1/inspect/*
+              </p>
+            </div>
+          </div>
+          {guideOpen ? (
+            <ChevronDown className="h-4 w-4 text-muted" />
+          ) : (
+            <ChevronRight className="h-4 w-4 text-muted" />
+          )}
+        </button>
+
+        {guideOpen && (
+          <div className="space-y-3 border-t border-hairline p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[
+                  { id: "sidecar", label: "Sidecar (/v1/inspect/* · Any LLM)" },
+                  { id: "openai", label: "OpenAI SDK Proxy (/v1/chat/completions)" },
+                  { id: "gateway", label: "Full Gateway (/v1/chat)" },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      setGuideTab(opt.id);
+                      setCopiedSnippet(false);
+                    }}
+                    className={`rounded-lg px-2.5 py-1 font-mono text-[10.5px] font-semibold transition ${
+                      guideTab === opt.id
+                        ? "bg-accent text-white"
+                        : "border border-hairline bg-well text-muted hover:text-ink"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                onClick={handleCopySnippet}
+                className="inline-flex items-center gap-1 rounded-lg border border-hairline bg-well px-2.5 py-1 font-mono text-[10px] font-semibold text-ink transition hover:border-accent"
+              >
+                {copiedSnippet ? (
+                  <>
+                    <Check className="h-3 w-3 text-safe" />
+                    Copied!
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3 w-3 text-accent" />
+                    Copy Code
+                  </>
+                )}
+              </button>
+            </div>
+
+            <pre className="overflow-x-auto rounded-xl border border-hairline bg-[var(--bg-input)] p-3 font-mono text-[11px] leading-relaxed text-ink">
+              {INTEGRATION_SNIPPETS[guideTab]}
+            </pre>
+          </div>
+        )}
       </div>
     </div>
   );

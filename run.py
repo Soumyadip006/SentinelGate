@@ -5,8 +5,8 @@ global Python interpreter or ``backend/.venv/Scripts/python.exe``.
 """
 
 from __future__ import annotations
-
 import argparse
+import os
 import subprocess
 import sys
 import time
@@ -14,6 +14,23 @@ import urllib.error
 import urllib.request
 import webbrowser
 from pathlib import Path
+
+
+def _load_dotenv(env_path: Path) -> dict[str, str]:
+    """Load simple KEY=VALUE lines from .env into a child environment dictionary."""
+    child_env = os.environ.copy()
+    if not env_path.exists():
+        return child_env
+    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        k = key.strip()
+        v = value.strip().strip('"').strip("'")
+        if k:
+            child_env.setdefault(k, v)
+    return child_env
 
 ROOT_DIR = Path(__file__).resolve().parent
 BACKEND_DIR = ROOT_DIR / "backend"
@@ -113,6 +130,7 @@ def main() -> int:
     print("Press Ctrl+C in the terminal to stop both services.\n")
 
     npm_executable = "npm.cmd" if sys.platform == "win32" else "npm"
+    launch_env = _load_dotenv(ROOT_DIR / ".env")
     backend_proc: subprocess.Popen[bytes] | None = None
     frontend_proc: subprocess.Popen[bytes] | None = None
 
@@ -130,11 +148,13 @@ def main() -> int:
                 "--reload",
             ],
             cwd=str(BACKEND_DIR),
+            env=launch_env,
         )
 
         frontend_proc = subprocess.Popen(
             [npm_executable, "run", "dev", "--", "--port", "5173"],
             cwd=str(FRONTEND_DIR),
+            env=launch_env,
         )
 
         if not args.no_browser:
